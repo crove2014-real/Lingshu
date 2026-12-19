@@ -559,10 +559,19 @@ class StudioViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Model invocation failed", e)
+                val rawMessage = e.localizedMessage ?: "模型调用失败，请稍后重试。"
+                val displayMessage = if (
+                    rawMessage.contains("app check", ignoreCase = true) ||
+                    rawMessage.contains("recaptcha", ignoreCase = true)
+                ) {
+                    "$rawMessage（内置云端安全校验未通过，可点击右侧「配接口」切换为自己的 Gemini API Key 或 OpenAI 兼容接口）"
+                } else {
+                    rawMessage
+                }
                 _playgroundState.update {
                     it.copy(
                         streaming = StreamingProgress(),
-                        errorMessage = e.localizedMessage ?: "模型调用失败，请稍后重试。"
+                        errorMessage = displayMessage
                     )
                 }
             }
