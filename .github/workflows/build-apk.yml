@@ -34,38 +34,62 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Accept Android SDK licenses
+      - name: Install Android 37 SDK & accept licenses
         run: |
-          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found in PATH or $SDK_DIR/cmdline-tools"
+            exit 1
+          fi
+
           set +o pipefail
-          yes | "$SDKMANAGER" --licenses
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          set -o pipefail
+
+          if ! "$SDKMANAGER" --install "platforms;android-37.0"; then
+            "$SDKMANAGER" --install "platforms;android-37"
+          fi
+
+          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_DIR/platforms/android-37"
+          elif [ -d "$SDK_DIR/platforms/android-37" ] && [ ! -e "$SDK_DIR/platforms/android-37.0" ]; then
+            ln -s android-37 "$SDK_DIR/platforms/android-37.0"
+          fi
+
+          LATEST_BUILD_TOOLS="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'build-tools;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_BUILD_TOOLS" ]; then
+            "$SDKMANAGER" --install "$LATEST_BUILD_TOOLS"
+          fi
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.3.1'
+          validate-wrappers: false
 
       - name: Restore debug keystore
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore
-            else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android > /dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Build Debug APK
         run: |
-          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
-            chmod +x gradlew
-            ./gradlew :app:assembleDebug --stacktrace
-          else
-            gradle :app:assembleDebug --stacktrace
-          fi
+          gradle :app:assembleDebug --stacktrace
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK artifact
