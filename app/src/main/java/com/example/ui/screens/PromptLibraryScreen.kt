@@ -72,6 +72,7 @@ import com.example.model.StudioUiState
 @Composable
 fun PromptLibraryScreen(
     promptsState: StudioUiState<List<PromptTemplate>>,
+    isLocalMode: Boolean = false,
     onUsePrompt: (PromptTemplate) -> Unit,
     onCreatePrompt: () -> Unit,
     onEditPrompt: (PromptTemplate) -> Unit,
@@ -147,6 +148,7 @@ fun PromptLibraryScreen(
                         item(key = "vault_banner") {
                             PromptVaultHeroCard(
                                 totalCount = allPrompts.size,
+                                isLocalMode = isLocalMode,
                                 onCreatePrompt = onCreatePrompt,
                                 onImportStarters = onImportStarters
                             )
@@ -285,7 +287,15 @@ fun PromptLibraryScreen(
         AlertDialog(
             onDismissRequest = { promptToDelete = null },
             title = { Text("删除提示词模板？") },
-            text = { Text("确定要从云端永久删除「${target.title}」吗？此操作无法撤销。") },
+            text = {
+                Text(
+                    if (isLocalMode) {
+                        "确定要从本机永久删除「${target.title}」吗？此操作无法撤销。"
+                    } else {
+                        "确定要从云端永久删除「${target.title}」吗？此操作无法撤销。"
+                    }
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -308,6 +318,7 @@ fun PromptLibraryScreen(
 @Composable
 private fun PromptVaultHeroCard(
     totalCount: Int,
+    isLocalMode: Boolean,
     onCreatePrompt: () -> Unit,
     onImportStarters: () -> Unit
 ) {
@@ -346,7 +357,11 @@ private fun PromptVaultHeroCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "PROMPT VAULT · $totalCount 个云端模板",
+                    text = if (isLocalMode) {
+                        "PROMPT VAULT · $totalCount 个本地模板"
+                    } else {
+                        "PROMPT VAULT · $totalCount 个云端模板"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -356,7 +371,11 @@ private fun PromptVaultHeroCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "支持 {{变量}} 动态填充、AI 一键润色与实时跨设备同步",
+                    text = if (isLocalMode) {
+                        "支持 {{变量}} 动态填充、AI 一键润色，数据安全保存在本机"
+                    } else {
+                        "支持 {{变量}} 动态填充、AI 一键润色与实时跨设备同步"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -63,6 +63,7 @@ import com.example.viewmodel.OptimizerState
 fun PromptEditorSheet(
     editingPrompt: PromptTemplate?,
     initialContent: String = "",
+    isLocalMode: Boolean = false,
     optimizerState: OptimizerState,
     onOptimizePrompt: (String, PromptRoleType) -> Unit,
     onClearOptimizer: () -> Unit,
@@ -378,7 +379,7 @@ fun PromptEditorSheet(
                         .weight(1f)
                         .testTag("save_prompt_button")
                 ) {
-                    Text("保存至云端")
+                    Text(if (isLocalMode) "保存至本地" else "保存至云端")
                 }
             }
         }

@@ -29,6 +29,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,12 +49,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import com.example.auth.onGoogleSignInClicked
 import com.example.model.ChatSession
 import com.example.model.StudioUiState
 import com.google.firebase.Timestamp
@@ -62,7 +68,8 @@ import java.util.Locale
 
 @Composable
 fun SessionsScreen(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    isLocalMode: Boolean,
     activeSessionId: String?,
     sessionsState: StudioUiState<List<ChatSession>>,
     darkTheme: Boolean,
@@ -72,6 +79,7 @@ fun SessionsScreen(
     onRenameOrPinSession: (ChatSession, String, Boolean) -> Unit,
     onDeleteSession: (ChatSession) -> Unit,
     onSignOut: () -> Unit,
+    onSwitchToLocalMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
@@ -91,9 +99,11 @@ fun SessionsScreen(
             item(key = "account_card") {
                 AccountAndStudioCard(
                     currentUser = currentUser,
+                    isLocalMode = isLocalMode,
                     darkTheme = darkTheme,
                     onToggleDarkTheme = onToggleDarkTheme,
-                    onSignOut = onSignOut
+                    onSignOut = onSignOut,
+                    onSwitchToLocalMode = onSwitchToLocalMode
                 )
             }
 
@@ -106,7 +116,7 @@ fun SessionsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "云端会话记录",
+                        text = if (isLocalMode) "本地会话记录" else "云端会话记录",
                         style = MaterialTheme.typography.titleLarge
                     )
                     FilledTonalButton(
@@ -178,7 +188,11 @@ fun SessionsScreen(
                                     )
                                     Text("暂无历史会话", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        text = "在调用台发送第一条指令后，会话与模型配置将自动实时保存至云端",
+                                        text = if (isLocalMode) {
+                                            "在调用台发送第一条指令后，会话与模型配置将自动保存至本机数据库"
+                                        } else {
+                                            "在调用台发送第一条指令后，会话与模型配置将自动实时保存至云端"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -266,11 +280,19 @@ fun SessionsScreen(
 
 @Composable
 private fun AccountAndStudioCard(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    isLocalMode: Boolean,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onSwitchToLocalMode: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var signingIn by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -281,51 +303,165 @@ private fun AccountAndStudioCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(48.dp)
+            if (isLocalMode || currentUser == null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountCircle,
-                            contentDescription = "用户头像",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(30.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhoneAndroid,
+                                contentDescription = "本地存储模式",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "本地免登录模式",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "提示词与对话保存在本机 Room 数据库",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "灵枢工作台用户",
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = currentUser.email ?: "Google 账号已认证",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                if (authError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = authError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSignOut,
-                    modifier = Modifier.testTag("sign_out_button")
+
+                Button(
+                    onClick = {
+                        authError = null
+                        signingIn = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = { signingIn = false },
+                            onAuthError = { msg ->
+                                signingIn = false
+                                authError = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = { signingIn = false }
+                        )
+                    },
+                    enabled = !signingIn,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_mode_google_sign_in_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("退出")
+                    if (signingIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在登录 Google...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Login,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("登录 Google 开启云端同步")
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = "用户头像",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "灵枢工作台用户",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = currentUser.email ?: "Google 云端同步已开启",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSwitchToLocalMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("switch_to_local_mode_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("切回本地模式")
+                    }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("退出")
+                    }
                 }
             }
 

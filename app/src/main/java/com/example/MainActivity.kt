@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -55,6 +56,8 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
 import com.example.data.AiStreamingService
 import com.example.data.StudioRepository
+import com.example.data.local.LingshuLocalDatabase
+import com.example.data.local.LocalStudioRepository
 import com.example.firebase.configureAppCheck
 import com.example.model.PromptRoleType
 import com.example.model.PromptTemplate
@@ -74,6 +77,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+
+private const val PREFS_STUDIO = "lingshu_studio_prefs"
+private const val KEY_LOCAL_MODE = "use_local_mode"
+private const val LOCAL_GUEST_UID = "local_guest"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,19 +125,55 @@ private fun AppNavigation(
     onToggleDarkTheme: (Boolean) -> Unit,
     auth: FirebaseAuth = Firebase.auth
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.applicationContext.getSharedPreferences(PREFS_STUDIO, Context.MODE_PRIVATE)
+    }
+    var preferLocalMode by rememberSaveable {
+        mutableStateOf(prefs.getBoolean(KEY_LOCAL_MODE, false))
+    }
+
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ }
-        )
-    } else {
-        key(user.uid) {
-            LingshuStudioShell(
-                currentUser = user,
-                darkTheme = darkTheme,
-                onToggleDarkTheme = onToggleDarkTheme
+    fun setLocalModePreference(enabled: Boolean) {
+        preferLocalMode = enabled
+        prefs.edit().putBoolean(KEY_LOCAL_MODE, enabled).apply()
+    }
+
+    when {
+        user != null -> {
+            // Authenticated Cloud Sync Mode (Firestore)
+            key("cloud_${user.uid}") {
+                LingshuStudioShell(
+                    currentUser = user,
+                    isLocalMode = false,
+                    darkTheme = darkTheme,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onClearLocalPreference = { setLocalModePreference(false) },
+                    onEnterLocalMode = { setLocalModePreference(true) }
+                )
+            }
+        }
+
+        preferLocalMode -> {
+            // No-Login Local Mode (Room SQLite, zero Firestore listeners/queries)
+            key(LOCAL_GUEST_UID) {
+                LingshuStudioShell(
+                    currentUser = null,
+                    isLocalMode = true,
+                    darkTheme = darkTheme,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onClearLocalPreference = { setLocalModePreference(false) },
+                    onEnterLocalMode = { setLocalModePreference(true) }
+                )
+            }
+        }
+
+        else -> {
+            AuthScreen(
+                onAuthSuccess = { setLocalModePreference(false) },
+                onContinueLocal = { setLocalModePreference(true) }
             )
         }
     }
@@ -138,27 +181,48 @@ private fun AppNavigation(
 
 @Composable
 private fun LingshuStudioShell(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    isLocalMode: Boolean,
     darkTheme: Boolean,
-    onToggleDarkTheme: (Boolean) -> Unit
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onClearLocalPreference: () -> Unit,
+    onEnterLocalMode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val sessionScopeKey = if (isLocalMode || currentUser == null) {
+        LOCAL_GUEST_UID
+    } else {
+        "cloud_${currentUser.uid}"
+    }
+    val effectiveUserId = if (isLocalMode || currentUser == null) {
+        LOCAL_GUEST_UID
+    } else {
+        currentUser.uid
+    }
+
     val viewModel: StudioViewModel = viewModel(
-        key = currentUser.uid,
+        key = sessionScopeKey,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val dataSource = if (isLocalMode || currentUser == null) {
+                    val dao = LingshuLocalDatabase.getInstance(app).studioDao()
+                    LocalStudioRepository(dao)
+                } else {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    StudioRepository(db)
+                }
                 StudioViewModel(
-                    repository = StudioRepository(db),
+                    repository = dataSource,
                     aiService = AiStreamingService(),
-                    currentUserId = currentUser.uid
+                    currentUserId = effectiveUserId,
+                    isLocalMode = isLocalMode || currentUser == null
                 )
             }
         }
@@ -191,7 +255,6 @@ private fun LingshuStudioShell(
         }
     }
 
-    // Back button on secondary tabs returns cleanly to the primary Playground tab.
     BackHandler(enabled = currentTab != StudioTab.PLAYGROUND) {
         currentTab = StudioTab.PLAYGROUND
     }
@@ -298,6 +361,7 @@ private fun LingshuStudioShell(
                         StudioTab.PROMPTS -> {
                             PromptLibraryScreen(
                                 promptsState = promptsState,
+                                isLocalMode = isLocalMode || currentUser == null,
                                 onUsePrompt = ::handleUsePrompt,
                                 onCreatePrompt = {
                                     editingPrompt = null
@@ -319,6 +383,7 @@ private fun LingshuStudioShell(
                         StudioTab.SESSIONS -> {
                             SessionsScreen(
                                 currentUser = currentUser,
+                                isLocalMode = isLocalMode || currentUser == null,
                                 activeSessionId = playgroundState.activeSessionId,
                                 sessionsState = sessionsState,
                                 darkTheme = darkTheme,
@@ -335,6 +400,15 @@ private fun LingshuStudioShell(
                                 onDeleteSession = viewModel::deleteSession,
                                 onSignOut = {
                                     viewModel.stopStreaming()
+                                    onClearLocalPreference()
+                                    signOutUser(
+                                        credentialManager = credentialManager,
+                                        scope = scope
+                                    )
+                                },
+                                onSwitchToLocalMode = {
+                                    viewModel.stopStreaming()
+                                    onEnterLocalMode()
                                     signOutUser(
                                         credentialManager = credentialManager,
                                         scope = scope
@@ -378,6 +452,7 @@ private fun LingshuStudioShell(
         PromptEditorSheet(
             editingPrompt = editingPrompt,
             initialContent = editorInitialContent,
+            isLocalMode = isLocalMode || currentUser == null,
             optimizerState = optimizerState,
             onOptimizePrompt = viewModel::optimizePrompt,
             onClearOptimizer = viewModel::clearOptimizerState,

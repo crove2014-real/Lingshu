@@ -33,7 +33,7 @@ import kotlinx.coroutines.tasks.await
 class StudioRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : StudioDataSource {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -58,7 +58,7 @@ class StudioRepository(
 
     // --- PROMPTS ---
 
-    fun observePrompts(userId: String): Flow<List<PromptTemplate>> = flow {
+    override fun observePrompts(userId: String): Flow<List<PromptTemplate>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/prompts"
         emitAll(
@@ -80,7 +80,7 @@ class StudioRepository(
         )
     }
 
-    suspend fun createPrompt(
+    override suspend fun createPrompt(
         userId: String,
         title: String,
         content: String,
@@ -88,7 +88,7 @@ class StudioRepository(
         category: PromptCategory,
         roleType: PromptRoleType,
         tags: List<String>,
-        pinned: Boolean = false
+        pinned: Boolean
     ): Result<String> {
         var docPath = "users/$userId/prompts"
         return try {
@@ -125,7 +125,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun updatePrompt(
+    override suspend fun updatePrompt(
         userId: String,
         promptId: String,
         title: String,
@@ -168,7 +168,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun togglePromptPin(userId: String, promptId: String, pinned: Boolean): Result<Unit> {
+    override suspend fun togglePromptPin(userId: String, promptId: String, pinned: Boolean): Result<Unit> {
         val docPath = "users/$userId/prompts/$promptId"
         return try {
             val uid = requireUserId(userId)
@@ -188,7 +188,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun incrementPromptUsage(userId: String, promptId: String): Result<Unit> {
+    override suspend fun incrementPromptUsage(userId: String, promptId: String): Result<Unit> {
         val docPath = "users/$userId/prompts/$promptId"
         return try {
             val uid = requireUserId(userId)
@@ -208,7 +208,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun deletePrompt(userId: String, promptId: String): Result<Unit> {
+    override suspend fun deletePrompt(userId: String, promptId: String): Result<Unit> {
         val docPath = "users/$userId/prompts/$promptId"
         return try {
             val uid = requireUserId(userId)
@@ -223,7 +223,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun importStarterPrompts(userId: String, existingTitles: Set<String>): Result<Int> {
+    override suspend fun importStarterPrompts(userId: String, existingTitles: Set<String>): Result<Int> {
         return try {
             val uid = requireUserId(userId)
             val toInsert = StarterPromptCatalog.templates.filter { it.title !in existingTitles }
@@ -261,7 +261,7 @@ class StudioRepository(
 
     // --- SESSIONS ---
 
-    fun observeSessions(userId: String): Flow<List<ChatSession>> = flow {
+    override fun observeSessions(userId: String): Flow<List<ChatSession>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/sessions"
         emitAll(
@@ -283,7 +283,7 @@ class StudioRepository(
         )
     }
 
-    suspend fun createSession(
+    override suspend fun createSession(
         userId: String,
         title: String,
         config: ModelConfig
@@ -325,7 +325,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun updateSessionConfig(
+    override suspend fun updateSessionConfig(
         userId: String,
         sessionId: String,
         config: ModelConfig
@@ -361,7 +361,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun updateSessionTitleAndPin(
+    override suspend fun updateSessionTitleAndPin(
         userId: String,
         sessionId: String,
         title: String,
@@ -389,11 +389,11 @@ class StudioRepository(
         }
     }
 
-    suspend fun bumpSessionAfterMessage(
+    override suspend fun bumpSessionAfterMessage(
         userId: String,
         sessionId: String,
         incrementBy: Long,
-        newTitle: String? = null
+        newTitle: String?
     ): Result<Unit> {
         val docPath = "users/$userId/sessions/$sessionId"
         return try {
@@ -416,7 +416,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun deleteSession(userId: String, sessionId: String): Result<Unit> {
+    override suspend fun deleteSession(userId: String, sessionId: String): Result<Unit> {
         val docPath = "users/$userId/sessions/$sessionId"
         return try {
             val uid = requireUserId(userId)
@@ -439,7 +439,7 @@ class StudioRepository(
 
     // --- MESSAGES ---
 
-    fun observeMessages(userId: String, sessionId: String): Flow<List<ChatMessage>> = flow {
+    override fun observeMessages(userId: String, sessionId: String): Flow<List<ChatMessage>> = flow {
         val uid = requireUserId(userId)
         if (sessionId.isBlank()) {
             emit(emptyList())
@@ -463,7 +463,7 @@ class StudioRepository(
         )
     }
 
-    suspend fun addMessage(
+    override suspend fun addMessage(
         userId: String,
         sessionId: String,
         role: String,
@@ -506,7 +506,7 @@ class StudioRepository(
         }
     }
 
-    suspend fun deleteMessage(userId: String, sessionId: String, messageId: String): Result<Unit> {
+    override suspend fun deleteMessage(userId: String, sessionId: String, messageId: String): Result<Unit> {
         val docPath = "users/$userId/sessions/$sessionId/messages/$messageId"
         return try {
             val uid = requireUserId(userId)

@@ -5,7 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiStreamingService
-import com.example.data.StudioRepository
+import com.example.data.StudioDataSource
 import com.example.model.ChatMessage
 import com.example.model.ChatSession
 import com.example.model.ModelConfig
@@ -64,9 +64,10 @@ data class OptimizerState(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StudioViewModel(
-    private val repository: StudioRepository,
+    private val repository: StudioDataSource,
     private val aiService: AiStreamingService,
-    val currentUserId: String
+    val currentUserId: String,
+    val isLocalMode: Boolean = false
 ) : ViewModel() {
 
     private val _playgroundState = MutableStateFlow(PlaygroundState())
@@ -553,7 +554,8 @@ class StudioViewModel(
                 )
             }
             result.onSuccess {
-                postSnackbar(if (promptId.isNullOrBlank()) "提示词已保存到云端" else "提示词已更新")
+                val targetLabel = if (isLocalMode) "本地" else "云端"
+                postSnackbar(if (promptId.isNullOrBlank()) "提示词已保存到$targetLabel" else "提示词已更新")
                 onComplete(true)
             }.onFailure { err ->
                 postSnackbar("保存失败：${err.localizedMessage ?: "请检查输入"}")
