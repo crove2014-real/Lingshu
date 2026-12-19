@@ -53,6 +53,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.authStateFlow
+import com.example.auth.safeFirebaseAuthOrNull
 import com.example.auth.signOutUser
 import com.example.data.AiStreamingService
 import com.example.data.StudioRepository
@@ -72,11 +73,10 @@ import com.example.ui.screens.PromptLibraryScreen
 import com.example.ui.screens.SessionsScreen
 import com.example.ui.theme.LingshuTheme
 import com.example.viewmodel.StudioViewModel
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 
 private const val PREFS_STUDIO = "lingshu_studio_prefs"
 private const val KEY_LOCAL_MODE = "use_local_mode"
@@ -123,7 +123,7 @@ private enum class StudioTab(
 private fun AppNavigation(
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
-    auth: FirebaseAuth = Firebase.auth
+    auth: FirebaseAuth? = remember { safeFirebaseAuthOrNull() }
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -133,7 +133,8 @@ private fun AppNavigation(
         mutableStateOf(prefs.getBoolean(KEY_LOCAL_MODE, false))
     }
 
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authFlow = remember(auth) { auth?.authStateFlow() ?: flowOf(null) }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
     val user = currentUser
 
     fun setLocalModePreference(enabled: Boolean) {
