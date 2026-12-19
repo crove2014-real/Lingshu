@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -77,8 +78,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.ApiProviderType
 import com.example.model.ChatMessage
-import com.example.model.ModelOption
+import com.example.model.EndpointPresetCatalog
 import com.example.model.OutputMode
 import com.example.model.StudioUiState
 import com.example.ui.components.RichResponseContent
@@ -100,6 +102,7 @@ fun PlaygroundScreen(
     onRegenerate: () -> Unit,
     onNewSession: () -> Unit,
     onOpenParameters: () -> Unit,
+    onOpenEndpointConfig: () -> Unit,
     onOpenQuickPrompts: () -> Unit,
     onClearSystemPrompt: () -> Unit,
     onSaveMessageAsPrompt: (String) -> Unit,
@@ -153,6 +156,7 @@ fun PlaygroundScreen(
             PlaygroundTopBar(
                 state = state,
                 onOpenParameters = onOpenParameters,
+                onOpenEndpointConfig = onOpenEndpointConfig,
                 onNewSession = onNewSession
             )
 
@@ -192,6 +196,15 @@ fun PlaygroundScreen(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
                         )
+                        TextButton(
+                            onClick = onOpenEndpointConfig,
+                            modifier = Modifier.testTag("error_banner_open_endpoint_button")
+                        ) {
+                            Text(
+                                text = "配接口",
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                         IconButton(onClick = onDismissError) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
@@ -216,7 +229,8 @@ fun PlaygroundScreen(
                             onInputChange(text)
                         },
                         onOpenQuickPrompts = onOpenQuickPrompts,
-                        onOpenParameters = onOpenParameters
+                        onOpenParameters = onOpenParameters,
+                        onOpenEndpointConfig = onOpenEndpointConfig
                     )
                 } else {
                     LazyColumn(
@@ -291,8 +305,26 @@ fun PlaygroundScreen(
 private fun PlaygroundTopBar(
     state: PlaygroundState,
     onOpenParameters: () -> Unit,
+    onOpenEndpointConfig: () -> Unit,
     onNewSession: () -> Unit
 ) {
+    val activeModelDisplay = state.endpoint.resolveDisplayModelName(state.config.model)
+    val subtitleText = buildString {
+        if (state.endpoint.provider == ApiProviderType.FIREBASE_AI) {
+            append(state.config.thinkingLevel.labelZh)
+        } else {
+            append(state.endpoint.provider.badge)
+            if (state.endpoint.provider == ApiProviderType.OPENAI_COMPATIBLE && state.endpoint.openAiApiKey.isBlank()) {
+                append("(未填Key)")
+            } else if (state.endpoint.provider == ApiProviderType.GEMINI_API_KEY && state.endpoint.geminiApiKey.isBlank()) {
+                append("(未填Key)")
+            }
+        }
+        append(" · T=")
+        append(String.format(Locale.US, "%.1f", state.config.temperature))
+        append(if (state.config.outputMode == OutputMode.STRUCTURED_JSON) " · JSON" else if (state.config.streamingEnabled) " · 流式" else " · 整段")
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -308,7 +340,13 @@ private fun PlaygroundTopBar(
             modifier = Modifier
                 .weight(1f)
                 .testTag("model_selector_pill")
-                .clickable(onClick = onOpenParameters)
+                .clickable(
+                    onClick = if (state.endpoint.provider == ApiProviderType.FIREBASE_AI) {
+                        onOpenParameters
+                    } else {
+                        onOpenEndpointConfig
+                    }
+                )
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -318,13 +356,19 @@ private fun PlaygroundTopBar(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(
+                            if (state.endpoint.provider == ApiProviderType.FIREBASE_AI) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            }
+                        )
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = state.config.model.displayName,
+                            text = activeModelDisplay,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -332,18 +376,13 @@ private fun PlaygroundTopBar(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换模型",
+                            contentDescription = "切换模型或接口",
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = buildString {
-                            append(state.config.thinkingLevel.labelZh)
-                            append(" · T=")
-                            append(String.format(Locale.US, "%.1f", state.config.temperature))
-                            append(if (state.config.outputMode == OutputMode.STRUCTURED_JSON) " · JSON" else if (state.config.streamingEnabled) " · 流式" else " · 整段")
-                        },
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -353,7 +392,18 @@ private fun PlaygroundTopBar(
             }
         }
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
+
+        IconButton(
+            onClick = onOpenEndpointConfig,
+            modifier = Modifier.testTag("open_endpoint_config_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Hub,
+                contentDescription = "接口与 API Key 配置",
+                tint = MaterialTheme.colorScheme.secondary
+            )
+        }
 
         IconButton(
             onClick = onOpenParameters,
@@ -439,7 +489,8 @@ private fun ActiveSystemPromptBanner(
 private fun PlaygroundEmptyCanvas(
     onQuickPrompt: (String) -> Unit,
     onOpenQuickPrompts: () -> Unit,
-    onOpenParameters: () -> Unit
+    onOpenParameters: () -> Unit,
+    onOpenEndpointConfig: () -> Unit
 ) {
     val starterIdeas = listOf(
         "用 Kotlin 协程写一个带背压和超时的流式重试封装",
@@ -522,6 +573,11 @@ private fun PlaygroundEmptyCanvas(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            TextButton(onClick = onOpenEndpointConfig) {
+                Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("接口与 API Key")
+            }
             TextButton(onClick = onOpenQuickPrompts) {
                 Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
@@ -620,7 +676,7 @@ private fun ModelResponseCard(
     onSavePrompt: () -> Unit,
     onCopyNotice: (String) -> Unit
 ) {
-    val modelName = ModelOption.fromId(message.modelId).displayName
+    val modelName = EndpointPresetCatalog.formatModelDisplayName(message.modelId)
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -721,7 +777,7 @@ private fun LiveStreamingCard(
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
         label = "pulse_dot"
     )
-    val modelName = ModelOption.fromId(streaming.activeModelId).displayName
+    val modelName = EndpointPresetCatalog.formatModelDisplayName(streaming.activeModelId)
     val speedCharsPerSec = if (streaming.elapsedMs > 200L && streaming.text.isNotEmpty()) {
         (streaming.text.length * 1000.0 / streaming.elapsedMs).toInt()
     } else 0

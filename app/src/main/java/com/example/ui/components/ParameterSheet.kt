@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Tune
@@ -48,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.model.ApiEndpointConfig
+import com.example.model.ApiProviderType
 import com.example.model.ModelConfig
 import com.example.model.ModelOption
 import com.example.model.OutputMode
@@ -58,8 +61,10 @@ import java.util.Locale
 @Composable
 fun ModelParameterSheet(
     config: ModelConfig,
+    endpoint: ApiEndpointConfig,
     onUpdateConfig: ((ModelConfig) -> ModelConfig) -> Unit,
     onPickSystemPrompt: () -> Unit,
+    onOpenEndpointConfig: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -118,7 +123,61 @@ fun ModelParameterSheet(
                 }
             }
 
-            // 1. Model Selection
+            // 0. Active API Provider Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("parameter_sheet_endpoint_card")
+                    .clickable {
+                        onDismiss()
+                        onOpenEndpointConfig()
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "当前通道：${endpoint.provider.labelZh}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "生效模型：${endpoint.resolveDisplayModelName(config.model)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenEndpointConfig()
+                        }
+                    ) {
+                        Text("切换/配Key")
+                    }
+                }
+            }
+
+            // 1. Model Selection (built-in Firebase models)
+            if (endpoint.provider == ApiProviderType.FIREBASE_AI) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -128,7 +187,7 @@ fun ModelParameterSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("推理引擎选择", style = MaterialTheme.typography.titleSmall)
+                    Text("内置推理引擎选择", style = MaterialTheme.typography.titleSmall)
                 }
                 ModelOption.entries.forEach { option ->
                     val selected = config.model == option
@@ -235,6 +294,7 @@ fun ModelParameterSheet(
                         )
                     }
                 }
+            }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

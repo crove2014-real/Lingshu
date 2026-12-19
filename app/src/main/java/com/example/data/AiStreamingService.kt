@@ -3,6 +3,8 @@ package com.example.data
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import com.example.model.ApiEndpointConfig
+import com.example.model.ApiProviderType
 import com.example.model.ChatMessage
 import com.example.model.ModelConfig
 import com.example.model.ModelOption
@@ -10,6 +12,7 @@ import com.example.model.OutputMode
 import com.example.model.StructuredAnalysisResult
 import com.example.model.ThinkingLevelOption
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -31,6 +34,12 @@ import org.json.JSONObject
 private const val TAG = "AiStreamingService"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val CUSTOM_TIMEOUT_MS = 90_000L
+
+private const val PROMPT_OPTIMIZER_SYSTEM =
+    "你是世界顶级的 Prompt 提示词工程师。请把用户提供的原始提示词优化为结构更清晰、约束更明确、激发模型潜能更强的高质量提示词。" +
+        "如果原文包含 {{变量名}} 占位符，请完整保留它们，也可在合适位置补充有意义的 {{变量名}}。" +
+        "直接输出优化后的提示词正文，不要添加开场白或多余解释。"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -55,7 +64,9 @@ data class StreamMetrics(
     val usedFallback: Boolean
 )
 
-class AiStreamingService {
+class AiStreamingService(
+    private val customApiClient: CustomApiClient = CustomApiClient()
+) {
 
     private val structuredAnalysisSchema: Schema by lazy {
         Schema.obj(
@@ -83,8 +94,18 @@ class AiStreamingService {
         )
     }
 
-    private val optimizerModel by lazy {
-        Firebase.ai.generativeModel(
+    private fun ensureFirebaseReady() {
+        val ready = runCatching { FirebaseApp.getInstance() }.isSuccess
+        if (!ready) {
+            throw IllegalStateException(
+                "当前安装包未包含 Firebase 配置。请点击右上角「接口配置」切换为 OpenAI 兼容接口或填写自己的 Gemini API Key。"
+            )
+        }
+    }
+
+    private fun buildOptimizerModel(): GenerativeModel {
+        ensureFirebaseReady()
+        return Firebase.ai.generativeModel(
             modelName = ModelOption.GEMINI_3_5_FLASH_LITE.modelId,
             generationConfig = generationConfig {
                 temperature = 0.6f
@@ -94,11 +115,7 @@ class AiStreamingService {
                 }
             },
             systemInstruction = content {
-                text(
-                    "你是世界顶级的 Prompt 提示词工程师。请把用户提供的原始提示词优化为结构更清晰、约束更明确、激发模型潜能更强的高质量提示词。" +
-                        "如果原文包含 {{变量名}} 占位符，请完整保留它们，也可在合适位置补充有意义的 {{变量名}}。" +
-                        "直接输出优化后的提示词正文，不要添加开场白或多余解释。"
-                )
+                text(PROMPT_OPTIMIZER_SYSTEM)
             }
         )
     }
@@ -108,6 +125,7 @@ class AiStreamingService {
         thinkingOption: ThinkingLevelOption,
         config: ModelConfig
     ): GenerativeModel {
+        ensureFirebaseReady()
         val safeThinking = if (thinkingOption in modelOption.supportedThinkingLevels) {
             thinkingOption
         } else {
@@ -164,14 +182,53 @@ class AiStreamingService {
         return false
     }
 
+    suspend fun testEndpointConnection(endpoint: ApiEndpointConfig): Result<String> {
+        return customApiClient.testConnection(endpoint)
+    }
+
     suspend fun invokeChatTurn(
         historyMessages: List<ChatMessage>,
         userPrompt: String,
         attachedImage: Bitmap?,
         config: ModelConfig,
+        endpoint: ApiEndpointConfig,
         onStreamStart: (modelId: String, isFallback: Boolean) -> Unit,
         onChunk: (accumulatedText: String, ttftMs: Long, elapsedMs: Long) -> Unit
     ): StreamMetrics {
+        when (endpoint.provider) {
+            ApiProviderType.OPENAI_COMPATIBLE -> {
+                return withTimeout(CUSTOM_TIMEOUT_MS) {
+                    customApiClient.invokeOpenAiCompatible(
+                        endpoint = endpoint,
+                        historyMessages = historyMessages,
+                        userPrompt = userPrompt,
+                        attachedImage = attachedImage,
+                        config = config,
+                        onStreamStart = onStreamStart,
+                        onChunk = onChunk
+                    )
+                }
+            }
+
+            ApiProviderType.GEMINI_API_KEY -> {
+                return withTimeout(CUSTOM_TIMEOUT_MS) {
+                    customApiClient.invokeGeminiDirect(
+                        endpoint = endpoint,
+                        historyMessages = historyMessages,
+                        userPrompt = userPrompt,
+                        attachedImage = attachedImage,
+                        config = config,
+                        onStreamStart = onStreamStart,
+                        onChunk = onChunk
+                    )
+                }
+            }
+
+            ApiProviderType.FIREBASE_AI -> {
+                ensureFirebaseReady()
+            }
+        }
+
         val primaryOption = config.model
         val primaryThinking = if (config.thinkingLevel in primaryOption.supportedThinkingLevels) {
             config.thinkingLevel
@@ -211,13 +268,8 @@ class AiStreamingService {
             val accumulated = StringBuilder()
 
             if (config.streamingEnabled) {
-                val flow = if (historyContent.isEmpty() || config.outputMode == OutputMode.STRUCTURED_JSON) {
-                    if (historyContent.isEmpty()) {
-                        model.generateContentStream(outgoingContent)
-                    } else {
-                        val chat = model.startChat(history = historyContent)
-                        chat.sendMessageStream(outgoingContent)
-                    }
+                val flow = if (historyContent.isEmpty()) {
+                    model.generateContentStream(outgoingContent)
                 } else {
                     val chat = model.startChat(history = historyContent)
                     chat.sendMessageStream(outgoingContent)
@@ -292,19 +344,53 @@ class AiStreamingService {
     suspend fun optimizePromptStream(
         rawPrompt: String,
         roleLabel: String,
+        endpoint: ApiEndpointConfig,
         onChunk: (String) -> Unit
     ): String {
-        return withTimeout(FALLBACK_TIMEOUT_MS) {
-            val requestText = "提示词类型：$roleLabel\n原始提示词：\n$rawPrompt"
-            val buffer = StringBuilder()
-            optimizerModel.generateContentStream(requestText).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onChunk(buffer.toString())
-                }
+        val requestText = "提示词类型：$roleLabel\n原始提示词：\n$rawPrompt"
+        val optConfig = ModelConfig(
+            temperature = 0.6f,
+            maxOutputTokens = 2048,
+            systemPrompt = PROMPT_OPTIMIZER_SYSTEM,
+            streamingEnabled = true
+        )
+        return when (endpoint.provider) {
+            ApiProviderType.OPENAI_COMPATIBLE -> withTimeout(CUSTOM_TIMEOUT_MS) {
+                customApiClient.invokeOpenAiCompatible(
+                    endpoint = endpoint,
+                    historyMessages = emptyList(),
+                    userPrompt = requestText,
+                    attachedImage = null,
+                    config = optConfig,
+                    onStreamStart = { _, _ -> },
+                    onChunk = { accumulated, _, _ -> onChunk(accumulated) }
+                ).text.trim()
             }
-            buffer.toString().trim()
+
+            ApiProviderType.GEMINI_API_KEY -> withTimeout(CUSTOM_TIMEOUT_MS) {
+                customApiClient.invokeGeminiDirect(
+                    endpoint = endpoint,
+                    historyMessages = emptyList(),
+                    userPrompt = requestText,
+                    attachedImage = null,
+                    config = optConfig,
+                    onStreamStart = { _, _ -> },
+                    onChunk = { accumulated, _, _ -> onChunk(accumulated) }
+                ).text.trim()
+            }
+
+            ApiProviderType.FIREBASE_AI -> withTimeout(FALLBACK_TIMEOUT_MS) {
+                val model = buildOptimizerModel()
+                val buffer = StringBuilder()
+                model.generateContentStream(requestText).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        onChunk(buffer.toString())
+                    }
+                }
+                buffer.toString().trim()
+            }
         }
     }
 

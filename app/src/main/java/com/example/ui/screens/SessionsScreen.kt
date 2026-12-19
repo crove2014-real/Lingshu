@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PushPin
@@ -59,7 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.auth.onGoogleSignInClicked
+import com.example.model.ApiEndpointConfig
 import com.example.model.ChatSession
+import com.example.model.EndpointPresetCatalog
+import com.example.model.ModelOption
 import com.example.model.StudioUiState
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
@@ -71,9 +75,12 @@ fun SessionsScreen(
     currentUser: FirebaseUser?,
     isLocalMode: Boolean,
     activeSessionId: String?,
+    endpoint: ApiEndpointConfig,
+    builtInModel: ModelOption,
     sessionsState: StudioUiState<List<ChatSession>>,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onOpenEndpointConfig: () -> Unit,
     onSelectSession: (ChatSession) -> Unit,
     onNewSession: () -> Unit,
     onRenameOrPinSession: (ChatSession, String, Boolean) -> Unit,
@@ -100,8 +107,11 @@ fun SessionsScreen(
                 AccountAndStudioCard(
                     currentUser = currentUser,
                     isLocalMode = isLocalMode,
+                    endpoint = endpoint,
+                    builtInModel = builtInModel,
                     darkTheme = darkTheme,
                     onToggleDarkTheme = onToggleDarkTheme,
+                    onOpenEndpointConfig = onOpenEndpointConfig,
                     onSignOut = onSignOut,
                     onSwitchToLocalMode = onSwitchToLocalMode
                 )
@@ -282,8 +292,11 @@ fun SessionsScreen(
 private fun AccountAndStudioCard(
     currentUser: FirebaseUser?,
     isLocalMode: Boolean,
+    endpoint: ApiEndpointConfig,
+    builtInModel: ModelOption,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onOpenEndpointConfig: () -> Unit,
     onSignOut: () -> Unit,
     onSwitchToLocalMode: () -> Unit
 ) {
@@ -468,6 +481,49 @@ private fun AccountAndStudioCard(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sessions_open_endpoint_config_card")
+                    .clickable(onClick = onOpenEndpointConfig)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("模型接口与 API Key", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${endpoint.provider.labelZh} · ${endpoint.resolveDisplayModelName(builtInModel)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TextButton(onClick = onOpenEndpointConfig) {
+                        Text("配置")
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -586,7 +642,7 @@ private fun SessionCard(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Text(
-                        text = session.modelOption.displayName,
+                        text = EndpointPresetCatalog.formatModelDisplayName(session.modelId),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)

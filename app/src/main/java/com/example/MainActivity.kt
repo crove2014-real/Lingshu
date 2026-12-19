@@ -56,6 +56,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.safeFirebaseAuthOrNull
 import com.example.auth.signOutUser
 import com.example.data.AiStreamingService
+import com.example.data.EndpointSettingsStore
 import com.example.data.StudioRepository
 import com.example.data.local.LingshuLocalDatabase
 import com.example.data.local.LocalStudioRepository
@@ -63,6 +64,7 @@ import com.example.firebase.configureAppCheck
 import com.example.model.PromptRoleType
 import com.example.model.PromptTemplate
 import com.example.model.StudioUiState
+import com.example.ui.components.EndpointConfigSheet
 import com.example.ui.components.ModelParameterSheet
 import com.example.ui.components.PromptEditorSheet
 import com.example.ui.components.QuickPromptPickerSheet
@@ -222,6 +224,7 @@ private fun LingshuStudioShell(
                 StudioViewModel(
                     repository = dataSource,
                     aiService = AiStreamingService(),
+                    endpointStore = EndpointSettingsStore(app),
                     currentUserId = effectiveUserId,
                     isLocalMode = isLocalMode || currentUser == null
                 )
@@ -230,6 +233,7 @@ private fun LingshuStudioShell(
     )
 
     val playgroundState by viewModel.playgroundState.collectAsStateWithLifecycle()
+    val endpointTestState by viewModel.endpointTestState.collectAsStateWithLifecycle()
     val promptsState by viewModel.promptsState.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
@@ -237,6 +241,7 @@ private fun LingshuStudioShell(
 
     var currentTab by rememberSaveable { mutableStateOf(StudioTab.PLAYGROUND) }
     var showParameterSheet by remember { mutableStateOf(false) }
+    var showEndpointSheet by remember { mutableStateOf(false) }
     var showQuickPromptPicker by remember { mutableStateOf(false) }
     var quickPickerFilterRole by remember { mutableStateOf<PromptRoleType?>(null) }
 
@@ -344,6 +349,7 @@ private fun LingshuStudioShell(
                                 onRegenerate = viewModel::regenerateLastResponse,
                                 onNewSession = viewModel::startNewSession,
                                 onOpenParameters = { showParameterSheet = true },
+                                onOpenEndpointConfig = { showEndpointSheet = true },
                                 onOpenQuickPrompts = {
                                     quickPickerFilterRole = null
                                     showQuickPromptPicker = true
@@ -386,9 +392,12 @@ private fun LingshuStudioShell(
                                 currentUser = currentUser,
                                 isLocalMode = isLocalMode || currentUser == null,
                                 activeSessionId = playgroundState.activeSessionId,
+                                endpoint = playgroundState.endpoint,
+                                builtInModel = playgroundState.config.model,
                                 sessionsState = sessionsState,
                                 darkTheme = darkTheme,
                                 onToggleDarkTheme = onToggleDarkTheme,
+                                onOpenEndpointConfig = { showEndpointSheet = true },
                                 onSelectSession = { session ->
                                     viewModel.openSession(session)
                                     currentTab = StudioTab.PLAYGROUND
@@ -426,12 +435,26 @@ private fun LingshuStudioShell(
     if (showParameterSheet) {
         ModelParameterSheet(
             config = playgroundState.config,
+            endpoint = playgroundState.endpoint,
             onUpdateConfig = viewModel::updateModelConfig,
             onPickSystemPrompt = {
                 quickPickerFilterRole = PromptRoleType.SYSTEM
                 showQuickPromptPicker = true
             },
+            onOpenEndpointConfig = { showEndpointSheet = true },
             onDismiss = { showParameterSheet = false }
+        )
+    }
+
+    if (showEndpointSheet) {
+        EndpointConfigSheet(
+            currentConfig = playgroundState.endpoint,
+            firebaseAvailable = playgroundState.firebaseAvailable,
+            testState = endpointTestState,
+            onTestConnection = viewModel::testEndpointConnection,
+            onClearTestState = viewModel::clearEndpointTestState,
+            onSave = viewModel::saveEndpointConfig,
+            onDismiss = { showEndpointSheet = false }
         )
     }
 

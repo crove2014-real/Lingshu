@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiStreamingService
+import com.example.data.EndpointSettingsStore
 import com.example.data.StudioDataSource
+import com.example.model.ApiEndpointConfig
 import com.example.model.ChatMessage
 import com.example.model.ChatSession
 import com.example.model.ModelConfig
@@ -49,11 +51,19 @@ data class StreamingProgress(
 data class PlaygroundState(
     val activeSessionId: String? = null,
     val config: ModelConfig = ModelConfig(),
+    val endpoint: ApiEndpointConfig = ApiEndpointConfig(),
+    val firebaseAvailable: Boolean = true,
     val inputText: String = "",
     val attachedBitmap: Bitmap? = null,
     val streaming: StreamingProgress = StreamingProgress(),
     val errorMessage: String? = null,
     val snackbarMessage: String? = null
+)
+
+data class EndpointTestState(
+    val testing: Boolean = false,
+    val successMessage: String? = null,
+    val errorMessage: String? = null
 )
 
 data class OptimizerState(
@@ -66,12 +76,21 @@ data class OptimizerState(
 class StudioViewModel(
     private val repository: StudioDataSource,
     private val aiService: AiStreamingService,
+    private val endpointStore: EndpointSettingsStore,
     val currentUserId: String,
     val isLocalMode: Boolean = false
 ) : ViewModel() {
 
-    private val _playgroundState = MutableStateFlow(PlaygroundState())
+    private val _playgroundState = MutableStateFlow(
+        PlaygroundState(
+            endpoint = endpointStore.load(),
+            firebaseAvailable = endpointStore.isFirebaseAvailable()
+        )
+    )
     val playgroundState: StateFlow<PlaygroundState> = _playgroundState.asStateFlow()
+
+    private val _endpointTestState = MutableStateFlow(EndpointTestState())
+    val endpointTestState: StateFlow<EndpointTestState> = _endpointTestState.asStateFlow()
 
     private val _optimizerState = MutableStateFlow(OptimizerState())
     val optimizerState: StateFlow<OptimizerState> = _optimizerState.asStateFlow()
@@ -80,6 +99,7 @@ class StudioViewModel(
 
     private var activeStreamJob: Job? = null
     private var activeOptimizerJob: Job? = null
+    private var activeEndpointTestJob: Job? = null
 
     val promptsState: StateFlow<StudioUiState<List<PromptTemplate>>> =
         repository.observePrompts(currentUserId)
@@ -165,6 +185,38 @@ class StudioViewModel(
 
     fun postSnackbar(message: String) {
         _playgroundState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun saveEndpointConfig(config: ApiEndpointConfig) {
+        endpointStore.save(config)
+        _playgroundState.update {
+            it.copy(
+                endpoint = config,
+                errorMessage = null,
+                snackbarMessage = "已切换至「${config.provider.labelZh}」"
+            )
+        }
+    }
+
+    fun testEndpointConnection(draft: ApiEndpointConfig) {
+        activeEndpointTestJob?.cancel()
+        _endpointTestState.value = EndpointTestState(testing = true)
+        activeEndpointTestJob = viewModelScope.launch {
+            val result = aiService.testEndpointConnection(draft)
+            result.onSuccess { msg ->
+                _endpointTestState.value = EndpointTestState(testing = false, successMessage = msg)
+            }.onFailure { err ->
+                _endpointTestState.value = EndpointTestState(
+                    testing = false,
+                    errorMessage = err.localizedMessage ?: "连接测试失败，请检查地址和密钥"
+                )
+            }
+        }
+    }
+
+    fun clearEndpointTestState() {
+        activeEndpointTestJob?.cancel()
+        _endpointTestState.value = EndpointTestState()
     }
 
     fun updateModelConfig(transform: (ModelConfig) -> ModelConfig) {
@@ -284,6 +336,8 @@ class StudioViewModel(
         val finalPrompt = promptText.ifEmpty { "请详细解析这张图片的内容与关键信息。" }
         val existingMessages = (messagesState.value as? StudioUiState.Success)?.data.orEmpty()
 
+        val activeWireModelId = state.endpoint.resolveWireModelId(state.config.model)
+
         _playgroundState.update {
             it.copy(
                 inputText = "",
@@ -292,7 +346,7 @@ class StudioViewModel(
                 streaming = StreamingProgress(
                     active = true,
                     waitingForFirstToken = true,
-                    activeModelId = state.config.model.modelId
+                    activeModelId = activeWireModelId
                 )
             )
         }
@@ -302,6 +356,7 @@ class StudioViewModel(
             attachedImage = bitmap,
             historySnapshot = existingMessages,
             config = state.config,
+            endpoint = state.endpoint,
             persistUserMessage = true
         )
     }
@@ -325,13 +380,14 @@ class StudioViewModel(
                     repository.deleteMessage(currentUserId, sessionId, msg.id)
                 }
             }
+            val activeWireModelId = state.endpoint.resolveWireModelId(state.config.model)
             _playgroundState.update {
                 it.copy(
                     errorMessage = null,
                     streaming = StreamingProgress(
                         active = true,
                         waitingForFirstToken = true,
-                        activeModelId = state.config.model.modelId
+                        activeModelId = activeWireModelId
                     )
                 )
             }
@@ -340,6 +396,7 @@ class StudioViewModel(
                 attachedImage = null,
                 historySnapshot = priorHistory,
                 config = state.config,
+                endpoint = state.endpoint,
                 persistUserMessage = false
             )
         }
@@ -350,8 +407,10 @@ class StudioViewModel(
         attachedImage: Bitmap?,
         historySnapshot: List<ChatMessage>,
         config: ModelConfig,
+        endpoint: ApiEndpointConfig,
         persistUserMessage: Boolean
     ) {
+        val activeWireModelId = endpoint.resolveWireModelId(config.model)
         activeStreamJob?.cancel()
         activeStreamJob = viewModelScope.launch {
             var sessionId = _playgroundState.value.activeSessionId
@@ -378,7 +437,7 @@ class StudioViewModel(
                         sessionId = sessionId,
                         role = "USER",
                         text = promptText,
-                        modelId = config.model.modelId,
+                        modelId = activeWireModelId,
                         thinkingLevel = config.thinkingLevel.wireName,
                         hasAttachment = attachedImage != null,
                         ttftMs = 0L,
@@ -401,6 +460,7 @@ class StudioViewModel(
                     userPrompt = promptText,
                     attachedImage = attachedImage,
                     config = config,
+                    endpoint = endpoint,
                     onStreamStart = { modelId, isFallback ->
                         _playgroundState.update {
                             it.copy(
@@ -621,6 +681,7 @@ class StudioViewModel(
                 val result = aiService.optimizePromptStream(
                     rawPrompt = rawPrompt,
                     roleLabel = roleType.labelZh,
+                    endpoint = _playgroundState.value.endpoint,
                     onChunk = { accumulated ->
                         _optimizerState.update { it.copy(running = true, previewText = accumulated) }
                     }
@@ -677,5 +738,6 @@ class StudioViewModel(
         super.onCleared()
         activeStreamJob?.cancel()
         activeOptimizerJob?.cancel()
+        activeEndpointTestJob?.cancel()
     }
 }
