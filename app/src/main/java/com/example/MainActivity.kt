@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
@@ -69,7 +71,9 @@ import com.example.ui.components.ModelParameterSheet
 import com.example.ui.components.PromptEditorSheet
 import com.example.ui.components.QuickPromptPickerSheet
 import com.example.ui.components.VariableFillerDialog
+import com.example.ui.markdown.ReaderSamples
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.MarkdownReaderScreen
 import com.example.ui.screens.PlaygroundScreen
 import com.example.ui.screens.PromptLibraryScreen
 import com.example.ui.screens.SessionsScreen
@@ -117,6 +121,7 @@ private enum class StudioTab(
     val unselectedIcon: ImageVector
 ) {
     PLAYGROUND("playground", "调用台", Icons.Rounded.Terminal, Icons.Outlined.Terminal),
+    READER("reader", "阅读器", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
     PROMPTS("prompts", "提示词", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     SESSIONS("sessions", "会话", Icons.Rounded.History, Icons.Outlined.History)
 }
@@ -251,6 +256,10 @@ private fun LingshuStudioShell(
 
     var pendingVariablePrompt by remember { mutableStateOf<PromptTemplate?>(null) }
 
+    val defaultSample = remember { ReaderSamples.BUILT_IN_DOCS.first() }
+    var readerTitle by rememberSaveable { mutableStateOf(defaultSample.title) }
+    var readerContent by rememberSaveable { mutableStateOf(defaultSample.content) }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(playgroundState.snackbarMessage) {
@@ -360,8 +369,30 @@ private fun LingshuStudioShell(
                                     editorInitialContent = content
                                     showPromptEditor = true
                                 },
+                                onOpenInReader = { title, content ->
+                                    readerTitle = title
+                                    readerContent = content
+                                    currentTab = StudioTab.READER
+                                },
                                 onCopyNotice = viewModel::postSnackbar,
                                 onDismissError = viewModel::clearError
+                            )
+                        }
+
+                        StudioTab.READER -> {
+                            MarkdownReaderScreen(
+                                documentTitle = readerTitle,
+                                documentContent = readerContent,
+                                onDocumentChange = { newTitle, newContent ->
+                                    readerTitle = newTitle
+                                    readerContent = newContent
+                                },
+                                onSendToPlayground = { promptText ->
+                                    viewModel.updateInputText(promptText)
+                                    currentTab = StudioTab.PLAYGROUND
+                                    viewModel.postSnackbar("已将文档载入调用台输入框")
+                                },
+                                onNotice = viewModel::postSnackbar
                             )
                         }
 

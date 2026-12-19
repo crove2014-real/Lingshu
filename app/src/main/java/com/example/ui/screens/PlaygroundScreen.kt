@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -16,8 +19,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,16 +40,21 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -63,7 +73,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -83,7 +96,10 @@ import com.example.model.ChatMessage
 import com.example.model.EndpointPresetCatalog
 import com.example.model.OutputMode
 import com.example.model.StudioUiState
+import com.example.ui.components.FullScreenImagePreviewDialog
+import com.example.ui.components.ImageSourcePickerSheet
 import com.example.ui.components.RichResponseContent
+import com.example.ui.media.ImageCaptureHelper
 import com.example.viewmodel.PlaygroundState
 import com.example.viewmodel.StreamingProgress
 import java.util.Locale
@@ -106,6 +122,7 @@ fun PlaygroundScreen(
     onOpenQuickPrompts: () -> Unit,
     onClearSystemPrompt: () -> Unit,
     onSaveMessageAsPrompt: (String) -> Unit,
+    onOpenInReader: (title: String, content: String) -> Unit,
     onCopyNotice: (String) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -115,19 +132,110 @@ fun PlaygroundScreen(
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
 
+    val hasCamera = remember(context) { ImageCaptureHelper.hasCameraHardware(context) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var attachedSourceLabel by remember { mutableStateOf("已附加图片") }
+    var showImageSourceSheet by remember { mutableStateOf(false) }
+    var showFullImagePreview by remember { mutableStateOf(false) }
+
+    fun loadDecodedImage(uri: Uri, sourceLabel: String) {
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                ImageCaptureHelper.decodeOrientedBitmap(context, uri, maxDimension = 1440)
+            }
+            if (decoded != null) {
+                attachedSourceLabel = sourceLabel
+                onAttachImage(decoded)
+            } else {
+                onCopyNotice("无法读取所选图片，请重试")
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    decodeScaledBitmap(context, uri, maxDimension = 1280)
-                }
-                if (decoded != null) {
-                    onAttachImage(decoded)
-                } else {
-                    onCopyNotice("无法读取所选图片，请重试")
-                }
+            loadDecodedImage(uri, "相册图片")
+        }
+    }
+
+    val legacyGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            loadDecodedImage(uri, "相册图片")
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) {
+            loadDecodedImage(uri, "相机拍摄")
+        }
+    }
+
+    fun launchCameraCapture() {
+        if (!hasCamera) {
+            onCopyNotice("当前设备未检测到可用相机，可从相册选择图片")
+            return
+        }
+        val targetUri = ImageCaptureHelper.createTempCameraImageUri(context)
+        if (targetUri == null) {
+            onCopyNotice("无法创建临时拍照文件，请重试")
+            return
+        }
+        pendingCameraUri = targetUri
+        try {
+            takePictureLauncher.launch(targetUri)
+        } catch (_: ActivityNotFoundException) {
+            pendingCameraUri = null
+            onCopyNotice("未找到系统相机应用，请从相册选择图片")
+        } catch (_: SecurityException) {
+            pendingCameraUri = null
+            onCopyNotice("相机权限被拒绝，请在系统设置中授权后重试")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            onCopyNotice("未授予相机权限，无法拍照；你仍可免权限从相册选图")
+        }
+    }
+
+    fun requestCameraAndCapture() {
+        if (!hasCamera) {
+            onCopyNotice("当前设备未检测到可用相机，可从相册选择图片")
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun launchAlbumPicker() {
+        try {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: ActivityNotFoundException) {
+            try {
+                legacyGalleryLauncher.launch("image/*")
+            } catch (_: ActivityNotFoundException) {
+                onCopyNotice("未找到系统相册选择器")
             }
         }
     }
@@ -225,9 +333,12 @@ fun PlaygroundScreen(
             ) {
                 if (messages.isEmpty() && !state.streaming.active) {
                     PlaygroundEmptyCanvas(
+                        hasCamera = hasCamera,
                         onQuickPrompt = { text ->
                             onInputChange(text)
                         },
+                        onTakePhoto = ::requestCameraAndCapture,
+                        onPickAlbum = ::launchAlbumPicker,
                         onOpenQuickPrompts = onOpenQuickPrompts,
                         onOpenParameters = onOpenParameters,
                         onOpenEndpointConfig = onOpenEndpointConfig
@@ -263,6 +374,10 @@ fun PlaygroundScreen(
                                     },
                                     onRegenerate = onRegenerate,
                                     onSavePrompt = { onSaveMessageAsPrompt(message.text) },
+                                    onOpenInReader = {
+                                        val title = EndpointPresetCatalog.formatModelDisplayName(message.modelId) + " 回复阅读"
+                                        onOpenInReader(title, message.text)
+                                    },
                                     onCopyNotice = onCopyNotice
                                 )
                             }
@@ -285,19 +400,41 @@ fun PlaygroundScreen(
             PlaygroundComposerDock(
                 inputText = state.inputText,
                 attachedBitmap = state.attachedBitmap,
+                attachedSourceLabel = attachedSourceLabel,
+                hasCamera = hasCamera,
                 isStreaming = state.streaming.active,
                 onInputChange = onInputChange,
-                onPickImage = {
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
+                onOpenMediaSheet = { showImageSourceSheet = true },
+                onTakePhoto = ::requestCameraAndCapture,
+                onPickAlbum = ::launchAlbumPicker,
+                onPreviewAttachedImage = { showFullImagePreview = true },
                 onRemoveImage = { onAttachImage(null) },
                 onOpenQuickPrompts = onOpenQuickPrompts,
                 onSend = onSend,
                 onStop = onStop
             )
         }
+    }
+
+    if (showImageSourceSheet) {
+        ImageSourcePickerSheet(
+            hasCamera = hasCamera,
+            onTakePhoto = ::requestCameraAndCapture,
+            onPickFromAlbum = ::launchAlbumPicker,
+            onDismiss = { showImageSourceSheet = false }
+        )
+    }
+
+    val previewBitmap = state.attachedBitmap
+    if (showFullImagePreview && previewBitmap != null) {
+        FullScreenImagePreviewDialog(
+            bitmap = previewBitmap,
+            sourceLabel = attachedSourceLabel,
+            onRetakePhoto = ::requestCameraAndCapture,
+            onPickAlbum = ::launchAlbumPicker,
+            onRemove = { onAttachImage(null) },
+            onDismiss = { showFullImagePreview = false }
+        )
     }
 }
 
@@ -487,7 +624,10 @@ private fun ActiveSystemPromptBanner(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaygroundEmptyCanvas(
+    hasCamera: Boolean,
     onQuickPrompt: (String) -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickAlbum: () -> Unit,
     onOpenQuickPrompts: () -> Unit,
     onOpenParameters: () -> Unit,
     onOpenEndpointConfig: () -> Unit
@@ -570,9 +710,27 @@ private fun PlaygroundEmptyCanvas(
 
         Spacer(Modifier.height(16.dp))
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (hasCamera) {
+                TextButton(
+                    onClick = onTakePhoto,
+                    modifier = Modifier.testTag("empty_take_photo_button")
+                ) {
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("拍照识图")
+                }
+            }
+            TextButton(
+                onClick = onPickAlbum,
+                modifier = Modifier.testTag("empty_pick_album_button")
+            ) {
+                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("相册选图")
+            }
             TextButton(onClick = onOpenEndpointConfig) {
                 Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
@@ -674,6 +832,7 @@ private fun ModelResponseCard(
     onCopy: () -> Unit,
     onRegenerate: () -> Unit,
     onSavePrompt: () -> Unit,
+    onOpenInReader: () -> Unit,
     onCopyNotice: (String) -> Unit
 ) {
     val modelName = EndpointPresetCatalog.formatModelDisplayName(message.modelId)
@@ -730,6 +889,17 @@ private fun ModelResponseCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = onOpenInReader,
+                    modifier = Modifier.testTag("open_reply_in_reader_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoStories,
+                        contentDescription = "在 Markdown 与公式阅读器中打开",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
                 IconButton(onClick = onCopy) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
@@ -847,9 +1017,14 @@ private fun LiveStreamingCard(
 private fun PlaygroundComposerDock(
     inputText: String,
     attachedBitmap: Bitmap?,
+    attachedSourceLabel: String,
+    hasCamera: Boolean,
     isStreaming: Boolean,
     onInputChange: (String) -> Unit,
-    onPickImage: () -> Unit,
+    onOpenMediaSheet: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickAlbum: () -> Unit,
+    onPreviewAttachedImage: () -> Unit,
     onRemoveImage: () -> Unit,
     onOpenQuickPrompts: () -> Unit,
     onSend: () -> Unit,
@@ -862,155 +1037,220 @@ private fun PlaygroundComposerDock(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (attachedBitmap != null) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val showSeparateMediaButtons = maxWidth >= 500.dp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (attachedBitmap != null) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Image(
+                                bitmap = attachedBitmap.asImageBitmap(),
+                                contentDescription = "点击查看大图预览",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onPreviewAttachedImage)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onPreviewAttachedImage)
+                            ) {
+                                Text(
+                                    text = "$attachedSourceLabel · 点击查看大图",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "${attachedBitmap.width} × ${attachedBitmap.height} px",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (hasCamera) {
+                                IconButton(onClick = onTakePhoto) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhotoCamera,
+                                        contentDescription = "重新拍摄",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(onClick = onPickAlbum) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                    contentDescription = "更换相册图片",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = onRemoveImage) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "移除附加图片",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (inputText.isBlank()) {
+                            val quickVisionPrompts = listOf(
+                                "提取文字与公式" to "请精准提取图片中的全部文字与数学公式，并使用标准 Markdown 与 LaTeX 格式输出。",
+                                "逐步解析题目" to "请识别图片中的题目，给出清晰的分步推导过程（公式用 LaTeX 排版）与最终结论。",
+                                "总结图表要点" to "请分析这张图片或图表中的核心信息、关键数据与主要结论。"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                quickVisionPrompts.forEach { (label, prompt) ->
+                                    Surface(
+                                        onClick = { onInputChange(prompt) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Image(
-                        bitmap = attachedBitmap.asImageBitmap(),
-                        contentDescription = "已附加图片预览",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                    Text(
-                        text = "多模态识图已就绪",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onRemoveImage) {
+                    IconButton(
+                        onClick = onOpenQuickPrompts,
+                        modifier = Modifier.testTag("quick_prompt_inject_button")
+                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "移除附加图片",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = "快速插入提示词模板",
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                     }
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = onOpenQuickPrompts,
-                    modifier = Modifier.testTag("quick_prompt_inject_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = "快速插入提示词模板",
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
-                }
-
-                IconButton(
-                    onClick = onPickImage,
-                    modifier = Modifier.testTag("pick_image_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = "选择图片进行多模态调用",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = onInputChange,
-                    placeholder = { Text("输入指令、粘贴代码或注入模板...") },
-                    maxLines = 5,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("prompt_composer_input")
-                )
-
-                Spacer(Modifier.width(4.dp))
-
-                if (isStreaming) {
-                    Surface(
-                        onClick = onStop,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("stop_streaming_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                    if (showSeparateMediaButtons) {
+                        if (hasCamera) {
+                            IconButton(
+                                onClick = onTakePhoto,
+                                modifier = Modifier.testTag("take_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoCamera,
+                                    contentDescription = "拍摄照片",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onPickAlbum,
+                            modifier = Modifier.testTag("pick_image_button")
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = "停止流式生成",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(22.dp)
+                                imageVector = Icons.Outlined.PhotoLibrary,
+                                contentDescription = "从相册选择图片",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onOpenMediaSheet,
+                            modifier = Modifier.testTag("pick_image_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                contentDescription = "拍照或从相册选择图片",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
-                } else {
-                    val canSend = inputText.isNotBlank() || attachedBitmap != null
-                    Surface(
-                        onClick = onSend,
-                        enabled = canSend,
-                        shape = CircleShape,
-                        color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = onInputChange,
+                        placeholder = { Text("输入指令、拍照识图或注入模板...") },
+                        maxLines = 5,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ),
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("send_prompt_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "发送并流式调用",
-                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            .weight(1f)
+                            .testTag("prompt_composer_input")
+                    )
+
+                    Spacer(Modifier.width(4.dp))
+
+                    if (isStreaming) {
+                        Surface(
+                            onClick = onStop,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("stop_streaming_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "停止流式生成",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        val canSend = inputText.isNotBlank() || attachedBitmap != null
+                        Surface(
+                            onClick = onSend,
+                            enabled = canSend,
+                            shape = CircleShape,
+                            color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("send_prompt_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "发送并流式调用",
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-private fun decodeScaledBitmap(
-    context: android.content.Context,
-    uri: Uri,
-    maxDimension: Int
-): Bitmap? {
-    return try {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
-        val origW = boundsOpts.outWidth
-        val origH = boundsOpts.outHeight
-        if (origW <= 0 || origH <= 0) return null
-
-        var sampleSize = 1
-        while (origW / sampleSize > maxDimension || origH / sampleSize > maxDimension) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        }
-    } catch (_: Exception) {
-        null
     }
 }
