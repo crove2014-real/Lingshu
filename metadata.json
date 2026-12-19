@@ -1,0 +1,6 @@
+{
+  "name": "灵枢模型",
+  "description": "精美的AI模型调用器多功能端，支持实时流式输出、多模型与推理参数调节、多模态识图对话及云端提示词模板管理",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

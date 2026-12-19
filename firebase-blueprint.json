@@ -1,0 +1,237 @@
+{
+  "entities": {
+    "PromptTemplate": {
+      "title": "PromptTemplate",
+      "description": "A reusable user-authored system or user prompt template with optional {{variable}} placeholders, tags, and usage counter.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "title": {
+          "type": "string",
+          "description": "Prompt title (1-120 chars)"
+        },
+        "content": {
+          "type": "string",
+          "description": "Prompt body text supporting {{variable}} syntax (1-16000 chars)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description of the prompt purpose (0-300 chars)"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["CODING", "WRITING", "TRANSLATION", "ANALYSIS", "ROLEPLAY", "CUSTOM"],
+          "description": "Prompt category"
+        },
+        "roleType": {
+          "type": "string",
+          "enum": ["SYSTEM", "USER"],
+          "description": "Whether the prompt acts as a system instruction or a user message template"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 8 short tag labels"
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the prompt is starred/pinned"
+        },
+        "usageCount": {
+          "type": "integer",
+          "description": "Number of times this prompt was invoked"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "content",
+        "description",
+        "category",
+        "roleType",
+        "tags",
+        "pinned",
+        "usageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "A model invocation workspace session capturing model configuration, active system prompt, and message metadata.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "title": {
+          "type": "string",
+          "description": "Session display title (1-120 chars)"
+        },
+        "modelId": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+          "description": "Selected Gemini model identifier"
+        },
+        "thinkingLevel": {
+          "type": "string",
+          "enum": ["MINIMAL", "LOW", "MEDIUM", "HIGH"],
+          "description": "Reasoning thinking level compatible with selected model"
+        },
+        "systemPrompt": {
+          "type": "string",
+          "description": "Active system instruction for this session (0-16000 chars)"
+        },
+        "systemPromptTitle": {
+          "type": "string",
+          "description": "Optional label for the active system prompt (0-120 chars)"
+        },
+        "temperature": {
+          "type": "number",
+          "description": "Sampling temperature (0.0 to 2.0)"
+        },
+        "topP": {
+          "type": "number",
+          "description": "Nucleus sampling Top-P (0.05 to 1.0)"
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "description": "Maximum output token budget (256 to 8192)"
+        },
+        "outputMode": {
+          "type": "string",
+          "enum": ["MARKDOWN", "STRUCTURED_JSON"],
+          "description": "Standard streaming Markdown or structured JSON analysis output mode"
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of persisted messages in this session"
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the session is pinned"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "modelId",
+        "thinkingLevel",
+        "systemPrompt",
+        "systemPromptTitle",
+        "temperature",
+        "topP",
+        "maxOutputTokens",
+        "outputMode",
+        "messageCount",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual user prompt or streamed model response message within a chat session.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Parent session document ID"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["USER", "MODEL"],
+          "description": "Message author role"
+        },
+        "text": {
+          "type": "string",
+          "description": "Message content (1-40000 chars)"
+        },
+        "modelId": {
+          "type": "string",
+          "description": "Model ID used to generate this message (0-64 chars)"
+        },
+        "thinkingLevel": {
+          "type": "string",
+          "description": "Thinking level used for generation (0-32 chars)"
+        },
+        "hasAttachment": {
+          "type": "boolean",
+          "description": "Whether an image was attached to this turn"
+        },
+        "ttftMs": {
+          "type": "integer",
+          "description": "Time-to-first-token in milliseconds"
+        },
+        "totalMs": {
+          "type": "integer",
+          "description": "Total generation latency in milliseconds"
+        },
+        "outputMode": {
+          "type": "string",
+          "enum": ["MARKDOWN", "STRUCTURED_JSON"],
+          "description": "Output format mode of this message"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "sessionId",
+        "role",
+        "text",
+        "modelId",
+        "thinkingLevel",
+        "hasAttachment",
+        "ttftMs",
+        "totalMs",
+        "outputMode",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/prompts/{promptId}": {
+      "schema": { "$ref": "#/entities/PromptTemplate" },
+      "description": "User-scoped prompt templates library"
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "User-scoped model invocation sessions"
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user's model invocation session"
+    }
+  }
+}

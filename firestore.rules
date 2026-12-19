@@ -1,0 +1,185 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidModelId(modelId) {
+      return modelId in ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    }
+
+    function isValidThinkingLevel(modelId, level) {
+      return (modelId == 'gemini-3.5-flash-lite' && level in ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']) ||
+             ((modelId == 'gemini-4-hydrogen' || modelId == 'gemini-3.8-flash') && level in ['LOW', 'MEDIUM', 'HIGH']);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidPromptTemplate(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'title', 'content', 'description', 'category',
+               'roleType', 'tags', 'pinned', 'usageCount', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'title', 'content', 'description', 'category',
+               'roleType', 'tags', 'pinned', 'usageCount', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 16000 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.category is string && data.category in ['CODING', 'WRITING', 'TRANSLATION', 'ANALYSIS', 'ROLEPLAY', 'CUSTOM'] &&
+             data.roleType is string && data.roleType in ['SYSTEM', 'USER'] &&
+             data.tags is list && data.tags.size() <= 8 && (data.tags.size() == 0 || data.tags[0] is string) &&
+             data.pinned is bool &&
+             data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 1000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatSession(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'title', 'modelId', 'thinkingLevel', 'systemPrompt',
+               'systemPromptTitle', 'temperature', 'topP', 'maxOutputTokens',
+               'outputMode', 'messageCount', 'pinned', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'title', 'modelId', 'thinkingLevel', 'systemPrompt',
+               'systemPromptTitle', 'temperature', 'topP', 'maxOutputTokens',
+               'outputMode', 'messageCount', 'pinned', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.modelId is string && isValidModelId(data.modelId) &&
+             data.thinkingLevel is string && isValidThinkingLevel(data.modelId, data.thinkingLevel) &&
+             data.systemPrompt is string && data.systemPrompt.size() <= 16000 &&
+             data.systemPromptTitle is string && data.systemPromptTitle.size() <= 120 &&
+             data.temperature is number && data.temperature >= 0.0 && data.temperature <= 2.0 &&
+             data.topP is number && data.topP >= 0.05 && data.topP <= 1.0 &&
+             data.maxOutputTokens is int && data.maxOutputTokens >= 256 && data.maxOutputTokens <= 8192 &&
+             data.outputMode is string && data.outputMode in ['MARKDOWN', 'STRUCTURED_JSON'] &&
+             data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 100000 &&
+             data.pinned is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId, sessionId) {
+      return data.keys().hasAll([
+               'userId', 'sessionId', 'role', 'text', 'modelId',
+               'thinkingLevel', 'hasAttachment', 'ttftMs', 'totalMs',
+               'outputMode', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'sessionId', 'role', 'text', 'modelId',
+               'thinkingLevel', 'hasAttachment', 'ttftMs', 'totalMs',
+               'outputMode', 'createdAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.sessionId is string && data.sessionId == sessionId &&
+             data.role is string && data.role in ['USER', 'MODEL'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 40000 &&
+             data.modelId is string && data.modelId.size() <= 64 &&
+             data.thinkingLevel is string && data.thinkingLevel.size() <= 32 &&
+             data.hasAttachment is bool &&
+             data.ttftMs is int && data.ttftMs >= 0 && data.ttftMs <= 600000 &&
+             data.totalMs is int && data.totalMs >= 0 && data.totalMs <= 600000 &&
+             data.outputMode is string && data.outputMode in ['MARKDOWN', 'STRUCTURED_JSON'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{userId}/prompts/{promptId} {
+      allow list: if isOwner(userId);
+      allow get, delete: if isOwner(userId) && isValidId(promptId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(promptId) &&
+                       isValidPromptTemplate(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(promptId) &&
+                       isValidPromptTemplate(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Edit prompt content/metadata
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'content', 'description', 'category', 'roleType', 'tags', 'pinned', 'updatedAt'
+                         ]) ||
+                         // Action 2: Toggle pin
+                         incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+                         // Action 3: Increment usage count on invocation
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'updatedAt']) &&
+                          incoming().usageCount == existing().usageCount + 1)
+                       );
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow list: if isOwner(userId);
+      allow get, delete: if isOwner(userId) && isValidId(sessionId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidChatSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidChatSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Update model parameters & system prompt
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'modelId', 'thinkingLevel', 'systemPrompt', 'systemPromptTitle',
+                           'temperature', 'topP', 'maxOutputTokens', 'outputMode', 'updatedAt'
+                         ]) ||
+                         // Action 2: Rename or pin session
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinned', 'updatedAt']) ||
+                         // Action 3: Update message counter / title after sending a turn
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'updatedAt'])
+                       );
+
+      match /messages/{messageId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming(), userId, sessionId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId));
+
+        // Messages are immutable records (regenerate creates a new message / deletes previous)
+        allow update: if false;
+      }
+    }
+  }
+}
